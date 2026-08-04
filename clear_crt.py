@@ -6,10 +6,12 @@ import argparse
 
 def main():
     # =========================================================================
-    # CONFIGURACIÓN MANUAL: Puedes cambiar esto si prefieres otro modo por defecto
-    # True  -> El modo por defecto es Diagonal
-    # False -> El modo por defecto es Horizontal
+    # CONFIGURACIÓN MANUAL
     MODO_DIAGONAL_POR_DEFECTO = True
+    
+    # Parámetros de Duración y Umbral
+    DURACION_MAXIMA = 0.8         # Tiempo fijo de recorrido (máximo y objetivo)
+    UMBRAL_ANCHO_MINIMO = 30      # A partir de este ancho hacia abajo, el tiempo baja proporcionalmente
     # =========================================================================
 
     parser = argparse.ArgumentParser(description="Comando clear personalizado con efecto CRT.")
@@ -29,7 +31,6 @@ def main():
         
     args = parser.parse_args()
 
-    # Determinar qué modo usar según la configuración y los argumentos
     if MODO_DIAGONAL_POR_DEFECTO:
         usar_diagonal = not args.horizontal
     else:
@@ -44,7 +45,6 @@ def main():
     except OSError:
         cols, rows = 80, 24
 
-    # Rampa correcta (la misma del script que funcionó: núcleo brillante al frente, estela sutil detrás)
     rampa = ['█', '▓', '▒', '░', ' ']
     largo_estela = len(rampa)
     
@@ -53,36 +53,48 @@ def main():
     else:
         max_steps = cols + largo_estela
 
+    # --- CÁLCULO DE DURACIÓN REAL ---
+    if cols >= UMBRAL_ANCHO_MINIMO:
+        duracion_real = DURACION_MAXIMA
+    else:
+        duracion_real = DURACION_MAXIMA * (cols / UMBRAL_ANCHO_MINIMO)
+    # --------------------------------
+
     try:
+        tiempo_inicio = time.time()
+        
         for t in range(max_steps):
             frame_buffer = []
             
             for y in range(rows):
                 for x in range(cols):
                     if usar_diagonal:
-                        # Distancia correcta para diagonal
                         d = t - (x + y)
                     else:
-                        # Distancia correcta para horizontal (la que funcionó en el test)
                         d = t - x
                     
-                    # Si la celda cae dentro de la estela del haz
                     if 0 <= d < largo_estela:
                         caracter = rampa[d]
                         frame_buffer.append(f"\033[{y+1};{x+1}H{caracter}")
                     elif d >= largo_estela:
-                        # Zona ya barrida: limpiar por completo la celda
                         frame_buffer.append(f"\033[{y+1};{x+1}H ")
-                    # Si d < 0: Delante del haz, el texto original se mantiene intacto.
 
             sys.stdout.write("".join(frame_buffer))
             sys.stdout.flush()
             
-            # Velocidad de animación ajustada a pantalla completa
-            time.sleep(0.012)
+            # --- SINCRONIZACIÓN BASADA EN TIEMPO REAL ---
+            # Calculamos cuánto tiempo debería haber transcurrido para este frame
+            progreso = (t + 1) / max_steps
+            tiempo_objetivo = tiempo_inicio + (duracion_real * progreso)
+            
+            tiempo_actual = time.time()
+            if tiempo_actual < tiempo_objetivo:
+                # Solo dormimos si vamos adelante del cronograma
+                time.sleep(tiempo_objetivo - tiempo_actual)
+            # Si vamos atrás (renderizado lento), no dormimos → seguimos inmediatamente
+            # --------------------------------------------
             
     finally:
-        # Limpieza total nativa del búfer, historial de scroll y restaurar cursor
         sys.stdout.write("\033[3J\033[2J\033[H\033[?25h")
         sys.stdout.flush()
 
