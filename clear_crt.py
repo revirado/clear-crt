@@ -2,55 +2,87 @@
 import os
 import sys
 import time
+import argparse
 
 def main():
-    # 1. Ocultar cursor
+    # =========================================================================
+    # CONFIGURACIÓN MANUAL: Puedes cambiar esto si prefieres otro modo por defecto
+    # True  -> El modo por defecto es Diagonal
+    # False -> El modo por defecto es Horizontal
+    MODO_DIAGONAL_POR_DEFECTO = True
+    # =========================================================================
+
+    parser = argparse.ArgumentParser(description="Comando clear personalizado con efecto CRT.")
+    
+    if MODO_DIAGONAL_POR_DEFECTO:
+        parser.add_argument(
+            "-H", "--horizontal", 
+            action="store_true", 
+            help="Cambia al barrido horizontal tipo scanner (por defecto es diagonal)."
+        )
+    else:
+        parser.add_argument(
+            "-d", "--diagonal", 
+            action="store_true", 
+            help="Cambia al barrido diagonal (por defecto es horizontal)."
+        )
+        
+    args = parser.parse_args()
+
+    # Determinar qué modo usar según la configuración y los argumentos
+    if MODO_DIAGONAL_POR_DEFECTO:
+        usar_diagonal = not args.horizontal
+    else:
+        usar_diagonal = args.diagonal
+
+    # Ocultar cursor
     sys.stdout.write("\033[?25l")
     sys.stdout.flush()
     
     try:
-        total_cols, total_rows = os.get_terminal_size()
+        cols, rows = os.get_terminal_size()
     except OSError:
-        total_cols, total_rows = 80, 24
+        cols, rows = 80, 24
 
-    # Mantenemos tu prueba en la mitad de la pantalla para seguir validando con seguridad, 
-    # o puedes cambiarlo a total_cols/total_rows cuando lo veas perfecto.
-    cols = total_cols // 2
-    rows = total_rows // 2
-
-    # Rampa corregida: El núcleo de alta intensidad al frente, y la estela desvaneciéndose hacia atrás
-    # Secuencia visual: ['█', '▓', '▒', '░', ' ']
+    # Rampa correcta (la misma del script que funcionó: núcleo brillante al frente, estela sutil detrás)
     rampa = ['█', '▓', '▒', '░', ' ']
     largo_estela = len(rampa)
     
-    max_steps = cols + largo_estela
-    
+    if usar_diagonal:
+        max_steps = cols + rows + largo_estela
+    else:
+        max_steps = cols + largo_estela
+
     try:
         for t in range(max_steps):
             frame_buffer = []
             
             for y in range(rows):
                 for x in range(cols):
-                    # Distancia del píxel actual respecto al frente de onda en el paso t
-                    # Si 't' avanza hacia la derecha, el haz está en la columna t.
-                    d = t - x
+                    if usar_diagonal:
+                        # Distancia correcta para diagonal
+                        d = t - (x + y)
+                    else:
+                        # Distancia correcta para horizontal (la que funcionó en el test)
+                        d = t - x
                     
-                    # Si la celda está dentro del rango de la estela detrás del haz
+                    # Si la celda cae dentro de la estela del haz
                     if 0 <= d < largo_estela:
                         caracter = rampa[d]
                         frame_buffer.append(f"\033[{y+1};{x+1}H{caracter}")
                     elif d >= largo_estela:
-                        # Zona ya cruzada: dejamos la celda completamente vacía (limpia)
+                        # Zona ya barrida: limpiar por completo la celda
                         frame_buffer.append(f"\033[{y+1};{x+1}H ")
-                    # Si d < 0: El haz aún no llega, el texto original del usuario no se toca.
+                    # Si d < 0: Delante del haz, el texto original se mantiene intacto.
 
             sys.stdout.write("".join(frame_buffer))
             sys.stdout.flush()
             
-            time.sleep(0.03)
+            # Velocidad de animación ajustada a pantalla completa
+            time.sleep(0.012)
             
     finally:
-        # Limpieza total nativa del búfer y de la terminal al finalizar
+        # Limpieza total nativa del búfer, historial de scroll y restaurar cursor
         sys.stdout.write("\033[3J\033[2J\033[H\033[?25h")
         sys.stdout.flush()
 
