@@ -8,10 +8,13 @@ Un reemplazo personalizado y estético para el comando estándar `clear` en **De
 * **Sin dependencias externas:** Escrito 100% en Python 3 utilizando exclusivamente la librería estándar (`os`, `sys`, `time`, `argparse`).
 * **Posicionamiento Absoluto:** Utiliza secuencias de escape ANSI para sobreescribir celdas individuales en la matriz de la terminal, evitando por completo saltos de línea innecesarios o desplazamientos de scroll (`scrollback`).
 * **Adaptabilidad Dinámica:** Consulta las dimensiones de la terminal en tiempo real (`columns` y `rows`), adaptándose perfectamente a cualquier tamaño de ventana o partición.
-* **Control de Velocidad Proporcional:** La duración del barrido es constante e independiente del ancho de la terminal (0.8 segundos por defecto). En terminales ultra estrechas (< 30 columnas), el tiempo se reduce proporcionalmente.
+* **Duración Constante Garantizada:** Independientemente del tamaño de la terminal, el barrido siempre respeta el tiempo configurado. En pantallas muy anchas, el haz avanza con saltos proporcionales (`step`) para mantener la fluidez sin exceder la duración.
+* **Rampa de Estela Escalable:** Cada nivel de brillo (`█`, `▓`, `▒`, `░`, ` `) se repite proporcionalmente al ancho de la terminal mediante un factor de escala configurable (`FACTOR_ANCHURA`).
 * **Modos de Animación Duales:**
   * **Barrido Diagonal (por defecto):** Una onda luminosa se desplaza en diagonal cruzando el área de la terminal.
   * **Barrido Horizontal / Scanner (opcional):** Una línea vertical se desplaza horizontalmente de izquierda a derecha simulando un escáner clásico.
+* **Parámetro Temporal:** Controla la duración del efecto vía `--time` (validado entre un mínimo proporcional y un máximo de 2.0s).
+* **Modo Debug:** Flag `--debug` que muestra métricas de rendimiento en tiempo real durante la animación.
 * **Limpieza Profunda:** Al finalizar la animación, limpia tanto la pantalla activa como el búfer histórico de desplazamiento (`scrollback history`) de la terminal.
 
 ---
@@ -90,6 +93,21 @@ clear_crt --horizontal
 clear_crt -H
 ```
 
+### Control de duración
+
+```bash
+clear_crt --time 1.2        # Barrido de 1.2 segundos
+clear_crt -t 0.5            # Barrido rápido de 0.5 segundos
+clear_crt -t 5              # Se capa automáticamente al máximo de 2.0s
+```
+
+### Modo debug
+
+```bash
+clear_crt --debug           # Muestra métricas en la última fila durante la animación
+clear_crt -D -t 1.5         # Debug + duración personalizada
+```
+
 ### Inversión de modos por defecto
 
 Si deseas que el modo horizontal sea el comportamiento por defecto al escribir `clear`, modifica la bandera interna al inicio del script:
@@ -110,22 +128,23 @@ Implementado en Python 3, utilizando exclusivamente la librería estándar (`os`
 ### Acceso Absoluto por Coordenadas (Matriz Virtual)
 Empleando secuencias de escape ANSI (`\033[y;xH`), el script maneja la terminal como una matriz cartesiana, permitiendo posicionar caracteres en cualquier celda (fila, columna).
 
+### Sincronización Basada en Tiempo Real
+El script calcula el tiempo objetivo absoluto para cada frame. Si el renderizado de una pantalla grande consume más tiempo de lo esperado, el sistema **no duerme** y recupera el tiempo en el siguiente ciclo, garantizando que la duración total sea exactamente la configurada.
+
+### Avance Proporcional (Step Dinámico)
+Para mantener una fluidez perceptible (~20 fps) sin exceder la duración configurada, el script calcula un `step` (salto en celdas por frame) proporcional al tamaño de la terminal. En pantallas enormes, la onda avanza de a saltos en lugar de celda por celda.
+
+### Rampa de Estela Escalable
+La estela se construye a partir de proporciones base (`█:1`, `▓:1`, `▒:2`, `░:4`, ` :1`) multiplicadas por un `ANCHO_NIVEL` calculado como `step × FACTOR_ANCHURA`:
+
+* **Pantallas angostas** (`< 80` cols): se usa `ANCHO_NIVEL = 1`, respetando proporciones base exactas.
+* **Pantallas anchas**: cada nivel se extiende proporcionalmente, creando una estela visual más ancha y definida.
+
+La indexación es directa por distancia (`rampa[distancia]`), asegurando que cada celda de la terminal corresponda exactamente a un elemento del gradiente.
+
 ### Control de Velocidad Proporcional
-El script incorpora una lógica de sincronización basada en tiempo real que mantiene una duración total constante e independiente del ancho de la terminal:
-
-* **Ancho >= 30 columnas:** Duración fija de **0.8 segundos**. El barrido se acelera automáticamente en pantallas anchas para mantener este tiempo.
-* **Ancho < 30 columnas:** El tiempo se reduce proporcionalmente (`duración = 0.8 * (ancho / 30)`), haciendo el efecto más natural en terminales muy estrechas.
-
-### Efecto Visual de Estela
-El barrido utiliza una rampa de caracteres de densidad variable:
-
-```
-['█', '▓', '▒', '░', ' ']
-```
-
-* Lo que está **por delante** del haz permanece intacto.
-* El **núcleo y la estela** sobrescriben y limpian el texto existente en tiempo real.
-* La parte **trasera** queda completamente libre de rastro.
+* **Ancho >= 30 columnas:** Duración fija = la solicitada por `--time` (default 0.8s, máximo 2.0s).
+* **Ancho < 30 columnas:** El tiempo se reduce proporcionalmente (`duración = time × (cols / 30)`), haciendo el efecto más natural en terminales muy estrechas.
 
 ### Limpieza Profunda del Búfer
 Utiliza secuencias específicas de escape para:
@@ -142,8 +161,23 @@ Al inicio del script encontrarás las siguientes constantes configurables:
 ```python
 # CONFIGURACIÓN MANUAL
 MODO_DIAGONAL_POR_DEFECTO = True    # True = diagonal por defecto, False = horizontal por defecto
-DURACION_MAXIMA = 0.8               # Tiempo fijo de recorrido en segundos (máximo y objetivo)
+DURACION_POR_DEFECTO = 0.8          # Tiempo por defecto si no se especifica --time
+DURACION_MAXIMA = 2.0               # Límite absoluto superior (segundos)
 UMBRAL_ANCHO_MINIMO = 30            # A partir de este ancho hacia abajo, el tiempo baja proporcionalmente
+ANCHO_MINIMO_ABSOLUTO = 10          # Nunca se calcula una duración para menos de 10 columnas
+
+# --- CONFIGURACIÓN DE RAMPA / GRADIENTE ---
+FACTOR_ANCHURA = 0.5                # Multiplicador del step para el grosor del gradiente
+                                    # 1.0 = ancho = step, 0.5 = mitad, 2.0 = doble
+UMBRAL_ANCHO_RAMPA = 80             # Por debajo de este ancho se usa ANCHO_NIVEL = 1
+
+RAMPA_BASE = [
+    ('█', 1),   # núcleo intenso
+    ('▓', 1),
+    ('▒', 2),   # difuminado medio
+    ('░', 4),   # difuminado extenso
+    (' ', 1),   # vacío
+]
 ```
 
 ---
